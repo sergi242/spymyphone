@@ -1,0 +1,19 @@
+{
+  "name": "spymyphone",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Self-hosted web app to remotely view, control and browse YOUR OWN Android phone over ADB.",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "ws": "^8.18.0"
+  }
+}
