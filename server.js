@@ -11,6 +11,8 @@ import express from "express";
 import { WebSocketServer } from "ws";
 import http from "node:http";
 import crypto from "node:crypto";
+import os from "node:os";
+import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 
@@ -24,7 +26,9 @@ import {
   text,
   ls,
   catToStream,
+  push,
 } from "./lib/adb.js";
+import { ScrcpySession } from "./lib/scrcpy.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -85,6 +89,30 @@ app.get("/api/files", async (req, res) => {
   }
 });
 
+// Upload: raw request body streamed to a temp file, then `adb push` to the
+// device. Destination dir in ?path, file name in the X-Filename header.
+app.post("/api/upload", (req, res) => {
+  const dir = req.query.path;
+  const name = req.get("x-filename");
+  if (!dir || !name) return res.status(400).json({ error: "missing path or X-Filename" });
+  const safeName = path.basename(name); // no traversal in the name
+  const tmp = path.join(os.tmpdir(), `spymyphone-${crypto.randomBytes(8).toString("hex")}`);
+  const out = fs.createWriteStream(tmp);
+  req.pipe(out);
+  out.on("error", (e) => res.status(500).json({ error: String(e.message) }));
+  out.on("finish", async () => {
+    const remote = (dir.endsWith("/") ? dir : dir + "/") + safeName;
+    try {
+      await push(tmp, remote);
+      res.json({ ok: true, path: remote });
+    } catch (e) {
+      res.status(500).json({ error: String(e.message || e) });
+    } finally {
+      fs.unlink(tmp, () => {});
+    }
+  });
+});
+
 app.get("/api/download", (req, res) => {
   const p = req.query.path;
   if (!p) return res.status(400).json({ error: "missing path" });
@@ -123,12 +151,15 @@ wss.on("connection", (ws) => {
   let size = { width: 1080, height: 1920 };
   screenSize().then((s) => (size = s)).catch(() => {});
 
-  // --- screen streaming: ack-paced screencap loop --------------------------
-  // We send one frame, then wait for the client to ask for the next. This
-  // adapts the frame rate to the link + decode speed and avoids flooding.
+  // --- screen streaming -----------------------------------------------------
+  // Two modes:
+  //   "screencap" (default): ack-paced PNG screenshot loop. Simple, reliable.
+  //   "scrcpy": low-latency H.264 video relayed from scrcpy-server to WebCodecs.
   let streaming = false;
   let closed = false;
+  let scrcpy = null;
 
+  // screencap: send one frame, then wait for the client's "next" ack.
   async function sendFrame() {
     if (closed || !streaming) return;
     try {
@@ -138,6 +169,33 @@ wss.on("connection", (ws) => {
     } catch (e) {
       if (!closed) ws.send(JSON.stringify({ type: "error", msg: String(e.message || e) }));
     }
+  }
+
+  async function startScrcpy(opts = {}) {
+    scrcpy = new ScrcpySession(opts);
+    scrcpy.on("meta", (m) => ws.send(JSON.stringify({ type: "video-meta", ...m })));
+    scrcpy.on("log", (l) => process.stdout.write("[scrcpy] " + l));
+    scrcpy.on("error", (e) => {
+      if (!closed) ws.send(JSON.stringify({ type: "error", msg: "scrcpy: " + String(e.message || e) }));
+    });
+    scrcpy.on("packet", (p) => {
+      if (closed || ws.readyState !== ws.OPEN) return;
+      // 1-byte flag header: bit0 config, bit1 keyframe. Then Annex-B payload.
+      const flags = (p.config ? 1 : 0) | (p.key ? 2 : 0);
+      ws.send(Buffer.concat([Buffer.from([flags]), p.data]), { binary: true });
+    });
+    try {
+      await scrcpy.start();
+    } catch (e) {
+      ws.send(JSON.stringify({ type: "error", msg: "scrcpy start failed: " + String(e.message || e) }));
+      scrcpy = null;
+    }
+  }
+
+  async function stopScrcpy() {
+    const s = scrcpy;
+    scrcpy = null;
+    if (s) await s.stop();
   }
 
   ws.on("message", async (data, isBinary) => {
@@ -151,13 +209,23 @@ wss.on("connection", (ws) => {
     try {
       switch (msg.type) {
         case "start":
-          streaming = true;
-          sendFrame();
+          if (msg.mode === "scrcpy") {
+            await stopScrcpy();
+            await startScrcpy({
+              bitRate: msg.bitRate,
+              maxFps: msg.maxFps,
+              maxSize: msg.maxSize,
+            });
+          } else {
+            streaming = true;
+            sendFrame();
+          }
           break;
         case "stop":
           streaming = false;
+          await stopScrcpy();
           break;
-        case "next": // client ack: ready for the next frame
+        case "next": // screencap ack: ready for the next frame
           if (streaming) sendFrame();
           break;
         case "tap":
@@ -185,6 +253,7 @@ wss.on("connection", (ws) => {
   ws.on("close", () => {
     closed = true;
     streaming = false;
+    stopScrcpy();
   });
 });
 

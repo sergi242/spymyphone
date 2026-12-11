@@ -20,12 +20,18 @@ browser  ──HTTP/WebSocket──►  Node server (your PC)  ──adb──�
           screen + control                                     USB or Wi‑Fi
 ```
 
-- **Screen**: the server runs `adb exec-out screencap -p` in an ack-paced loop
-  and streams PNG frames to the browser. Simple and reliable; expect roughly
-  **5–15 fps** depending on the link. (A future upgrade path is a real scrcpy
-  H.264 video stream — see *Roadmap*.)
+- **Screen — two modes:**
+  - *screencap* (default): `adb exec-out screencap -p` in an ack-paced loop,
+    PNG frames to the browser. Simple, reliable, ~**5–15 fps**.
+  - *HD video* (toggle "HD" in the header): a real **scrcpy** H.264 stream.
+    The server pushes `scrcpy-server.jar`, starts it over a forward tunnel, and
+    relays the H.264 packets; the browser decodes them with **WebCodecs**
+    (`VideoDecoder`) onto a canvas. Smooth, low-latency, full frame rate.
+    Needs `npm run setup` once (downloads the jar) and a WebCodecs browser
+    (recent Chrome/Edge).
 - **Control**: browser pointer/keys map to `adb shell input tap|swipe|text|keyevent`.
-- **Files**: `adb shell ls` to browse, `adb exec-out cat` to download.
+- **Files**: `adb shell ls` to browse, `adb exec-out cat` to download, and
+  `adb push` to upload (⬆ button in the file panel).
 
 ---
 
@@ -70,8 +76,12 @@ pairing code under Developer options.)
 
 ```bash
 npm install
+npm run setup            # one-time: downloads scrcpy-server.jar for HD video
 TOKEN=$(openssl rand -hex 16) npm start
 ```
+
+`npm run setup` is optional — skip it and the app still works in the default
+screencap mode; the HD toggle just won't have a server jar to push.
 
 It prints the token and listens on `http://127.0.0.1:8787`. Open that in your
 browser and paste the token (or append `?token=...`).
@@ -85,6 +95,7 @@ Environment variables:
 | `HOST`       | `127.0.0.1`   | bind address (see security note before changing) |
 | `ADB_PATH`   | `adb`         | path to the adb binary                         |
 | `ADB_SERIAL` | *(unset)*     | pin a device when several are connected        |
+| `SCRCPY_SERVER` | `vendor/scrcpy-server.jar` | path to the scrcpy server jar (HD video) |
 
 ---
 
@@ -126,10 +137,12 @@ proxy (Caddy/nginx) on the tunnel, or rely on Tailscale's encrypted transport.
 
 ## Roadmap / upgrade ideas
 
-- Real low-latency video via `scrcpy-server` (H.264 over WebSocket, decoded in
-  the browser with WebCodecs) instead of the screenshot loop.
-- File **upload** (`adb push`) and in-browser preview of images/text.
+- ✅ Low-latency H.264 video via `scrcpy-server` + WebCodecs (HD toggle).
+- ✅ File upload (`adb push`, ⬆ button).
+- In-browser preview of images/text before download.
 - Clipboard sync, app launcher, multi-device switcher in the UI.
+- Audio forwarding (scrcpy audio socket).
+- Lower-latency input via the scrcpy control socket instead of `adb input`.
 
 ## License
 

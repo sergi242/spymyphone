@@ -32,6 +32,7 @@
       <button data-key="24"  title="Vol +">🔊</button>
       <button data-key="25"  title="Vol −">🔈</button>
       <button data-key="26"  title="Power">⏻</button>
+      <button id="toggle-hd" title="Toggle HD video (scrcpy)">HD: off</button>
       <button id="toggle-files">Files</button>
       <button id="disconnect">Disconnect</button>
     </header>
@@ -40,7 +41,8 @@
       <section id="screen-wrap">
         <div id="screen-stage">
           <img id="screen" alt="device screen" draggable="false" />
-          <div id="screen-overlay">tap “Connect” — waiting for first frame…</div>
+          <canvas id="screen-canvas" hidden></canvas>
+          <div id="screen-overlay">waiting for first frame…</div>
         </div>
         <div id="typebar">
           <input id="typebox" placeholder="Type here, press Enter to send text to the phone…" />
@@ -53,6 +55,8 @@
           <button id="files-up" title="Up">⤴</button>
           <input id="files-path" value="/sdcard" />
           <button id="files-go">Go</button>
+          <button id="files-upload" title="Upload a file here">⬆</button>
+          <input id="upload-input" type="file" hidden />
         </div>
         <ul id="files-list"></ul>
       </aside>
